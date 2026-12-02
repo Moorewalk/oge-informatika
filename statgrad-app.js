@@ -161,12 +161,15 @@ function showCatalog(message = '') {
       ? '<div class="actions classwork-entry"><button class="primary" type="button" data-classwork-resume>Открыть работу класса</button></div>'
       : availableClasses.length
         ? '<form id="classwork-start" class="classwork-entry"><h2>Работа класса</h2>'
+          + '<label>Действие <select name="entryMode"><option value="start">Начать новую работу</option>'
+          + '<option value="resume">Продолжить по коду</option><option value="reopen">Пересдать с кодом учителя</option></select></label>'
           + '<label>Класс <select name="group" required>'
           + (availableClasses.length > 1 ? '<option value="">Выберите класс</option>' : '')
           + availableClasses.map((group) => '<option>' + html(group) + '</option>').join('')
           + '</select></label>'
           + '<label>Номер рабочего места <input name="seatNumber" type="text" inputmode="numeric" pattern="[1-9][0-9]{0,2}" required maxlength="3" autocomplete="off"></label>'
           + '<label>Фамилия и имя <input name="studentName" required maxlength="100" autocomplete="off"></label>'
+          + '<div data-entry-code-label hidden><label><span>Код продолжения</span> <input name="entryCode" type="password" inputmode="numeric" required autocomplete="off" disabled></label></div>'
           + '<button class="primary" type="submit">Получить вариант</button></form>'
         : ''
     : '';
@@ -247,10 +250,13 @@ app.addEventListener('submit', async (event) => {
       renderPreview();
       return;
     }
-    const result = await classworkRequest('start', {
+    const action = data.get('entryMode');
+    const { draft, ...result } = await classworkRequest(action, {
       classKey, group: data.get('group'), device: studentDevice(),
       seat: data.get('seatNumber'), name: data.get('studentName'),
+      ...(action === 'start' ? {} : { code: data.get('entryCode') }),
     });
+    if (draft) localStorage.setItem(storageKey(result.variant, result), JSON.stringify(draft));
     storeAssignment(result);
     await openAssignment(result);
   } catch (error) {
@@ -349,6 +355,50 @@ function resultMarkup() {
       : '<div class="actions statgrad-result-actions"><button type="button" class="secondary" data-reset>Пройти заново</button></div>');
 }
 
+async function uploadClassworkFiles(current, attemptState, tasks) {
+  const files = attemptState.fileIds ??= {};
+  for (const task of tasks) {
+    if (!attemptState.submissions[task]?.hasFile || files[task]) continue;
+    const file = await classworkFile(current.attempt, task);
+    if (!file) throw new Error('Файл решения отсутствует в браузере. Сообщите учителю.');
+    const result = await classworkRequest('file', { attempt: current.attempt, token: current.token, task, ...await fileForTransfer(file) });
+    if (!result.file) throw new Error('Ведомость не подтвердила приём файла.');
+    files[task] = result.file;
+    try { localStorage.setItem(storageKey(current.variant, current), JSON.stringify(attemptState)); } catch {}
+  }
+  return files;
+}
+
+function releaseClasswork(current) {
+  storeAssignment(null);
+  localStorage.removeItem(storageKey(current.variant, current));
+  for (const task of ['13.1', '13.2', '14']) void classworkFile(current.attempt, task, null).catch(() => {});
+}
+
+async function pauseClasswork() {
+  const current = assignment;
+  const status = document.querySelector('#statgrad-status');
+  const controls = app.querySelectorAll('button:not(:disabled), input:not(:disabled), textarea:not(:disabled)');
+  busy = true;
+  for (const control of controls) control.disabled = true;
+  status.textContent = 'Сохраняю работу в ведомости…';
+  try {
+    await uploadClassworkFiles(current, state, ['13.1','13.2','14']);
+    const firstPartComplete = slots.slice(0, 12).every(completeSlot);
+    const slot = state.slot <= 12 && firstPartComplete ? 13 : state.slot;
+    const result = await classworkRequest('pause', { attempt: current.attempt, token: current.token, draft: { ...state, slot } });
+    if (!result.saved || !/^\d{4}$/.test(result.resumeCode)) throw new Error('Ведомость не подтвердила сохранение.');
+    releaseClasswork(current);
+    showCatalog();
+    app.innerHTML = '<div class="shell"><section class="workspace statgrad-card"><h1>Работа сохранена</h1>'
+      + '<p>Код продолжения — <strong>' + html(result.resumeCode) + '</strong></p>'
+      + '<p>Запишите код. На следующем уроке выберите «Продолжить по коду».</p>'
+      + '<button class="primary" type="button" data-pause-done>Вернуться к входу</button></section></div>';
+  } catch (error) {
+    status.textContent = 'Не удалось сохранить в ведомости. Ответы остались в браузере. ' + (error.message || '');
+  } finally { busy = false; for (const control of controls) control.disabled = false; }
+}
+
 async function syncClasswork() {
   if (!assignment || !state.finished || state.received || sending) return;
   const current = assignment;
@@ -361,16 +411,7 @@ async function syncClasswork() {
   if (retry) retry.disabled = true;
   if (status) status.textContent = 'Отправляю работу в ведомость…';
   try {
-    const files = attemptState.fileIds ??= {};
-    for (const task of [attemptState.subtype, '14']) {
-      if (!attemptState.submissions[task]?.hasFile || files[task]) continue;
-      const file = await classworkFile(current.attempt, task);
-      if (!file) throw new Error('Файл решения отсутствует в браузере. Сообщите учителю.');
-      const result = await classworkRequest('file', { ...credentials, task, ...await fileForTransfer(file) });
-      if (!result.file) throw new Error('Ведомость не подтвердила приём файла.');
-      files[task] = result.file;
-      try { localStorage.setItem(storageKey(current.variant, current), JSON.stringify(attemptState)); } catch {}
-    }
+    const files = await uploadClassworkFiles(current, attemptState, [attemptState.subtype, '14']);
     const result = await classworkRequest('finish', {
       ...credentials, files, points, subtype: attemptState.subtype,
       answers: slots.slice(0, 12).map((slot) => attemptState.answers[slot] ?? ''),
@@ -415,6 +456,7 @@ function render() {
     + '<p class="muted">' + examDetails + '</p></div><div class="actions">'
     + '<button type="button" class="secondary" data-catalog>' + (assignment ? 'К входу' : 'Все варианты') + '</button>'
     + (assignment ? '' : '<button type="button" class="secondary" data-pdf>Открыть PDF варианта</button>')
+    + (assignment && !state.finished ? '<button type="button" class="secondary" data-pause>Сохранить до следующего урока</button>' : '')
     + (state.finished ? '' : '<button type="button" class="primary" data-finish>Завершить работу</button>') + '</div></header>'
     + '<div class="layout"><aside class="panel"><h2>Задания</h2><nav class="question-nav" aria-label="Номера заданий">'
     + slots.map((n) => '<button type="button" data-go="' + n + '" aria-label="Задание ' + n + '" class="'
@@ -462,6 +504,7 @@ async function submit() {
     else result = await checkPython(program, variant.python);
     if (assignment && file) {
       await classworkFile(assignment.attempt, code, file);
+      if (state.fileIds) delete state.fileIds[code];
       result.hasFile = true;
     }
     state.submissions[code] = result;
@@ -476,6 +519,20 @@ async function submit() {
 }
 
 app.addEventListener('change', async (event) => {
+  if (event.target.name === 'entryMode' && event.target.form?.id === 'classwork-start') {
+    const action = event.target.value;
+    const form = event.target.form;
+    const code = form.elements.entryCode;
+    const label = form.querySelector('[data-entry-code-label]');
+    const length = action === 'resume' ? 4 : 6;
+    label.hidden = code.disabled = action === 'start';
+    label.querySelector('span').textContent = action === 'resume' ? 'Код продолжения' : 'Код учителя';
+    code.pattern = '[0-9]{' + length + '}';
+    code.maxLength = length;
+    code.value = '';
+    form.querySelector('button').textContent = { start: 'Получить вариант', resume: 'Продолжить работу', reopen: 'Открыть для пересдачи' }[action];
+    return;
+  }
   if (classworkMode || event.target.id !== 'package' || !event.target.files.length || busy) return;
   busy = true;
   const file = event.target.files[0];
@@ -510,6 +567,7 @@ app.addEventListener('click', async (event) => {
   const button = event.target.closest('button');
   if (!button || busy || button.disabled) return;
   const data = button.dataset;
+  if ('pauseDone' in data) { showCatalog(); return; }
   if (data.variant) { setVariant(Number(data.variant)); return; }
   if ('classworkResume' in data) {
     busy = true;
@@ -548,8 +606,10 @@ app.addEventListener('click', async (event) => {
   if (!variant) return;
   if ('sendRetry' in data) {
     await syncClasswork();
+  } else if ('pause' in data && assignment && !state.finished) {
+    await pauseClasswork();
   } else if ('classworkNext' in data) {
-    storeAssignment(null);
+    releaseClasswork(assignment);
     showCatalog();
   } else if (data.go) {
     if (assignment && state.finished && !state.received) return;
@@ -562,6 +622,7 @@ app.addEventListener('click', async (event) => {
     save();
     render();
   } else if ('catalog' in data) {
+    if (assignment && state.received) releaseClasswork(assignment);
     history.replaceState(null, '', './');
     showCatalog();
   } else if ('results' in data) {
