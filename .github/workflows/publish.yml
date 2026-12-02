@@ -39,8 +39,8 @@ jobs:
       - name: Install the StatGrad interface
         run: |
           cp statgrad-app.js _site/statgrad/app.js
-          sed -Ei 's#src="\./app\.js(\?[^\"]*)?"#src="./app.js?release=lesson-resume-2026-12-02"#' _site/statgrad/index.html
-          grep -Fq 'src="./app.js?release=lesson-resume-2026-12-02"' _site/statgrad/index.html
+          sed -Ei 's#src="\./app\.js(\?[^\"]*)?"#src="./app.js?release=lesson-timer-2026-12-02"#' _site/statgrad/index.html
+          grep -Fq 'src="./app.js?release=lesson-timer-2026-12-02"' _site/statgrad/index.html
       - uses: actions/upload-pages-artifact@v4
         with:
           path: _site
