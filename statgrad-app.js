@@ -219,7 +219,12 @@ async function openAssignment(item) {
   if (!item) throw new Error('Сначала получите вариант.');
   const number = manifest?.variants.findIndex(({ code }) => code === item.variant) + 1;
   if (!(number > 0)) throw new Error('Вариант пока не опубликован в тренажёре. Сообщите учителю.');
-  const response = item.contentKey ? item : await classworkRequest('content', { attempt: item.attempt, token: item.token });
+  let response = item;
+  if (!Object.hasOwn(item, 'expiresAt') || !item.contentKey) {
+    response = await classworkRequest('content', { attempt: item.attempt, token: item.token });
+    item = { ...item, contentKey: response.contentKey, expiresAt: statgradExpiresAt(response) };
+    storeAssignment(item);
+  }
   const { entries, data } = await openSealedVariant(number, response.contentKey);
   privateEntries = entries;
   manifest.presentation = data.presentation;
@@ -227,6 +232,10 @@ async function openAssignment(item) {
   assignment = item;
   setVariant(number, data.variant);
   if (state.finished && !state.received) void syncClasswork();
+}
+
+function statgradExpiresAt({ deadline, serverTime }) {
+  return Number.isFinite(deadline) && Number.isFinite(serverTime) ? Date.now() + Math.max(0, deadline - serverTime) : null;
 }
 
 app.addEventListener('submit', async (event) => {
@@ -257,6 +266,7 @@ app.addEventListener('submit', async (event) => {
       ...(action === 'start' ? {} : { code: data.get('entryCode') }),
     });
     if (draft) localStorage.setItem(storageKey(result.variant, result), JSON.stringify(draft));
+    if (Number.isFinite(result.deadline)) result.expiresAt = statgradExpiresAt(result);
     storeAssignment(result);
     await openAssignment(result);
   } catch (error) {
@@ -375,6 +385,26 @@ function releaseClasswork(current) {
   for (const task of ['13.1', '13.2', '14']) void classworkFile(current.attempt, task, null).catch(() => {});
 }
 
+function formatStatgradTime(seconds) {
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map((part) => String(part).padStart(2, '0')).join(':');
+}
+
+function tickStatgradTimer() {
+  const timer = document.querySelector('#statgrad-timer');
+  if (!timer || !assignment?.expiresAt || state.finished) return;
+  const remaining = Math.max(0, Math.ceil((assignment.expiresAt - Date.now()) / 1000));
+  timer.textContent = formatStatgradTime(remaining);
+  if (!remaining && !busy) {
+    if (dialog.open) { dialog.returnValue = ''; dialog.close(); }
+    state.finished = true;
+    save();
+    review = null;
+    render();
+    void syncClasswork();
+  }
+}
+
 async function pauseClasswork() {
   const current = assignment;
   const status = document.querySelector('#statgrad-status');
@@ -392,6 +422,7 @@ async function pauseClasswork() {
     showCatalog();
     app.innerHTML = '<div class="shell"><section class="workspace statgrad-card"><h1>Работа сохранена</h1>'
       + '<p>Код продолжения — <strong>' + html(result.resumeCode) + '</strong></p>'
+      + (Number.isFinite(result.remainingMs) ? '<p>Осталось времени — ' + formatStatgradTime(Math.ceil(result.remainingMs / 1000)) + '.</p>' : '')
       + '<p>Запишите код. На следующем уроке выберите «Продолжить по коду».</p>'
       + '<button class="primary" type="button" data-pause-done>Вернуться к входу</button></section></div>';
   } catch (error) {
@@ -454,6 +485,7 @@ function render() {
   const examDetails = assignment ? html(assignment.group) + ' · место №' + html(assignment.seat) : html(variant.code) + ' · 13 октября 2026 года';
   app.innerHTML = '<div class="shell"><header class="exam-header"><div><h1>' + examTitle + '</h1>'
     + '<p class="muted">' + examDetails + '</p></div><div class="actions">'
+    + (assignment?.expiresAt && !state.finished ? '<span id="statgrad-timer" class="timer" role="timer" aria-label="Оставшееся время"></span>' : '')
     + '<button type="button" class="secondary" data-catalog>' + (assignment ? 'К входу' : 'Все варианты') + '</button>'
     + (assignment ? '' : '<button type="button" class="secondary" data-pdf>Открыть PDF варианта</button>')
     + (assignment && !state.finished ? '<button type="button" class="secondary" data-pause>Сохранить до следующего урока</button>' : '')
@@ -468,6 +500,7 @@ function render() {
     + navigation + '</section></div></div>';
   loadTaskImages(assignment ? 'Изображение не загрузилось. Откройте текст условия.' : 'Изображение не загрузилось. Откройте PDF варианта.');
   if (!state.finished) updateStatus();
+  tickStatgradTimer();
 }
 
 function download(url, filename) {
@@ -692,3 +725,4 @@ if (classworkMode && loadAssignment()) {
   catch (error) { showCatalog(error.message); }
 } else if (!classworkMode && requested) setVariant(requested);
 globalThis.addEventListener?.('online', () => { if (assignment) void syncClasswork(); });
+if (classworkMode) setInterval(tickStatgradTimer, 1000);
