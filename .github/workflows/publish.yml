@@ -35,6 +35,24 @@ jobs:
             cat statgrad-literature.zip.part01 statgrad-literature.zip.part02 > "$materials"
             unzip -tq "$materials"
           fi
+      - name: Enable StatGrad entry from the homepage
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          entry = Path('_site/app.js')
+          source = entry.read_text(encoding='utf-8')
+          if "if (location.hash.startsWith('#class=')) classLinkKey();" not in source:
+              anchor = "import { makeZip } from './zip.js';"
+              assert source.count(anchor) == 1
+              start = "import { classLinkKey } from './statgrad/classwork.js?release=class-picker';"
+              start += "\n\nif (location.hash.startsWith('#class=')) classLinkKey();"
+              entry.write_text(source.replace(anchor, anchor + '\n' + start), encoding='utf-8')
+
+          page = Path('_site/index.html')
+          html = page.read_text(encoding='utf-8')
+          page.write_text(html.replace('src="./app.js"', 'src="./app.js?release=statgrad-entry"'), encoding='utf-8')
+          PY
       - uses: actions/upload-pages-artifact@v4
         with:
           path: _site
