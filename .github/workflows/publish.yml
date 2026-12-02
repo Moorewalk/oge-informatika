@@ -1,18 +1,23 @@
 name: Publish OGE trainer
+
 on:
   push:
     branches: [main]
     paths:
       - oge-github-pages.zip
+      - statgrad-literature.zip.part*
       - .github/workflows/publish.yml
   workflow_dispatch:
+
 permissions:
   contents: read
   pages: write
   id-token: write
+
 concurrency:
   group: github-pages
   cancel-in-progress: false
+
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -23,7 +28,13 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/configure-pages@v5
       - name: Extract the static site
-        run: unzip -q oge-github-pages.zip -d _site
+        run: |
+          unzip -q oge-github-pages.zip -d _site
+          materials=_site/statgrad/content/assets/literature.zip
+          if [[ -f _site/statgrad/content/manifest.json && ! -f "$materials" ]]; then
+            cat statgrad-literature.zip.part01 statgrad-literature.zip.part02 > "$materials"
+            unzip -tq "$materials"
+          fi
       - uses: actions/upload-pages-artifact@v4
         with:
           path: _site
