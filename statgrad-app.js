@@ -1,5 +1,5 @@
 import { readZip } from '../oge13/src/zip.js';
-import { checkShort, checkOffice, checkSpreadsheet, checkRobot, checkPython, MAX_POINTS } from './grading.js';
+import { checkShort, checkOffice, checkSpreadsheet, checkRobot, checkPython, MAX_POINTS } from './grading.js?dec26';
 import { CLASSWORK_ENDPOINT, loadAssignment, storeAssignment, classworkRequest, classworkFile, fileForTransfer, classLinkKey, studentDevice } from './classwork.js?release=class-picker';
 
 const app = document.querySelector('#app');
@@ -174,7 +174,7 @@ function showCatalog(message = '') {
         : ''
     : '';
   app.innerHTML = '<div class="shell"><section class="workspace statgrad-card" aria-labelledby="section-title">'
-    + '<h1 id="section-title">Работы СтатГрад 2026</h1><p class="muted">Информатика, 9 класс · 13 октября 2026 года</p>'
+    + '<h1 id="section-title">Работы СтатГрад 2026</h1><p class="muted">Информатика, 9 класс · 13 октября и 3 декабря 2026 года</p>'
     + classForm
     + (classworkMode && manifest ? '<details class="statgrad-caption"><summary>Посмотреть все варианты</summary>'
       + '<form id="preview-start" class="classwork-entry"><label>PIN-код <input name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="off"></label>'
@@ -292,7 +292,7 @@ function pointsAt(slot) {
 
 function sourceMarkup(code, item = variant) {
   const task = item.tasks[code];
-  const asset = manifest.assets[code];
+  const asset = (item.assets ?? manifest.assets)[code];
   return '<div class="statgrad-materials">' + (asset ? '<button type="button" class="secondary" data-download="' + code + '">Скачать ' + html(asset[1]) + '</button>' : '') + '</div>'
     + task.pages.map((path, i) => '<img class="statgrad-task" data-image="' + html(path) + '" alt="Условие задания ' + code + ', часть ' + (i + 1) + '">').join('')
     + '<details class="statgrad-caption"><summary>Текст условия</summary><p class="statgrad-text">' + html(task.text.join('\n\n')) + '</p></details>';
@@ -482,7 +482,7 @@ function render() {
     : '<div class="bottom"><button type="button" class="secondary" data-go="' + (slot - 1) + '"' + (slot === 1 ? ' disabled' : '') + '>Предыдущее</button>'
       + '<button type="button" class="secondary" data-go="' + (slot + 1) + '"' + (slot === 16 ? ' disabled' : '') + '>Следующее</button></div>';
   const examTitle = assignment ? 'СтатГрад · Работа класса' : 'СтатГрад · Вариант ' + (manifest.variants.indexOf(variant) + 1);
-  const examDetails = assignment ? html(assignment.group) + ' · место №' + html(assignment.seat) : html(variant.code) + ' · 13 октября 2026 года';
+  const examDetails = assignment ? html(assignment.group) + ' · место №' + html(assignment.seat) : html(variant.code) + (variant.assets ? ' · 3 декабря 2026 года' : ' · 13 октября 2026 года');
   app.innerHTML = '<div class="shell"><header class="exam-header"><div><h1>' + examTitle + '</h1>'
     + '<p class="muted">' + examDetails + '</p></div><div class="actions">'
     + (assignment?.expiresAt && !state.finished ? '<span id="statgrad-timer" class="timer" role="timer" aria-label="Оставшееся время"></span>' : '')
@@ -532,7 +532,7 @@ async function submit() {
   try {
     let result;
     if (state.slot === 13) result = await checkOffice(code, file, manifest);
-    else if (state.slot === 14) result = await checkSpreadsheet(file, await archive.get('assets/task14.ods').read(), variant.spreadsheet);
+    else if (state.slot === 14) result = await checkSpreadsheet(file, await archive.get('assets/' + (variant.assets ?? manifest.assets)['14'][0]).read(), variant.spreadsheet);
     else if (state.slot === 15) result = checkRobot(program, variant.robot);
     else result = await checkPython(program, variant.python);
     if (assignment && file) {
@@ -631,7 +631,7 @@ app.addEventListener('click', async (event) => {
         status.textContent = error.message || 'Не удалось открыть вариант.';
       } finally { busy = false; button.disabled = false; }
     } else if (data.download && preview) {
-      const [path, name] = manifest.assets[data.download];
+      const [path, name] = (preview.item.assets ?? manifest.assets)[data.download];
       download(await assetUrl('assets/' + path, 'application/octet-stream'), name);
     }
     return;
@@ -676,7 +676,7 @@ app.addEventListener('click', async (event) => {
     const status = document.querySelector('#statgrad-status');
     try {
       if (data.download) {
-        const [path, name] = manifest.assets[data.download];
+        const [path, name] = (variant.assets ?? manifest.assets)[data.download];
         download(await assetUrl('assets/' + path, 'application/octet-stream'), name);
       } else if (!assignment) {
         const code = variant.code;
