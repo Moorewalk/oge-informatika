@@ -6,6 +6,7 @@ on:
     paths:
       - oge-github-pages.zip
       - statgrad-app.js
+      - statgrad-dec26.part*
       - statgrad-literature.zip.part*
       - .github/workflows/publish.yml
   workflow_dispatch:
@@ -38,9 +39,11 @@ jobs:
           fi
       - name: Install the StatGrad interface
         run: |
+          cat statgrad-dec26.part* > december.zip
+          unzip -oq december.zip -d _site
           cp statgrad-app.js _site/statgrad/app.js
-          sed -Ei 's#src="\./app\.js(\?[^\"]*)?"#src="./app.js?release=lesson-timer-2026-12-02"#' _site/statgrad/index.html
-          grep -Fq 'src="./app.js?release=lesson-timer-2026-12-02"' _site/statgrad/index.html
+          sed -Ei 's#src="\./app\.js(\?[^\"]*)?"#src="./app.js?release=statgrad-december-2026"#' _site/statgrad/index.html
+          grep -Fq 'src="./app.js?release=statgrad-december-2026"' _site/statgrad/index.html
       - uses: actions/upload-pages-artifact@v4
         with:
           path: _site
